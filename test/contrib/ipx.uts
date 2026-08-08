@@ -1,0 +1,57 @@
+% IPX (Novell Internetwork Packet Exchange) regression tests
+
++ IPX
+
+= IPX - import
+from scapy.contrib.ipx import *
+from scapy.layers.l2 import Ether
+from scapy.layers.inet import IP
+
+= IPX - dissect from pcap fixture
+pkts = rdpcap(scapy_path("/test/pcaps/ipx.pcap"))
+p = pkts[0]
+assert IPX in p                             # bound on EtherType 0x8137
+assert p[Ether].type == 0x8137
+x = p[IPX]
+assert x.chksum == 0xFFFF                    # 0xFFFF == checksum disabled
+assert x.length == 30                        # header only, no payload
+assert x.tc == 0 and x.ptype == 0
+assert x.dst_node == "02:00:00:00:00:02"
+assert x.src_node == "02:00:00:00:00:01"
+
+= IPX - dissect/rebuild is byte-identical
+assert raw(p) == p.original
+
+= IPX - pcap out == pcap in (bit-for-bit)
+tmp = get_temp_file(autoext=".pcap")
+wrpcap(tmp, p)
+q = rdpcap(tmp)[0]
+assert raw(q) == raw(p)
+
+= IPX - build computes datagram length
+b = Ether(dst="ff:ff:ff:ff:ff:ff")/IPX(src_socket=0x0451, dst_socket=0x0451)/b"PAYLOAD"
+rb = Ether(raw(b))[IPX]
+assert rb.length == 30 + len(b"PAYLOAD")     # length counts header + data
+assert raw(rb.payload) == b"PAYLOAD"
+assert rb.dst_socket == 0x0451
+
+= IPX - length field bounds the payload (trailing bytes are padding)
+b = Ether(dst="ff:ff:ff:ff:ff:ff")/IPX(length=30)/b"EXTRA"
+r = Ether(raw(b))
+assert Padding in r                          # length=30 => extra bytes are padding
+assert r[Padding].load == b"EXTRA"           # not consumed as IPX data
+
+= IPX - binding is specific (an IPv4 frame is not parsed as IPX)
+q = Ether(raw(Ether(type=0x0800)/IP()))
+assert IPX not in q
+
+= IPX - lossless invariant under debug_dissector
+conf.debug_dissector = 1
+raw_in = bytes(rdpcap(scapy_path("/test/pcaps/ipx.pcap"))[0][IPX])
+assert raw(IPX(raw_in)) == raw_in
+conf.debug_dissector = 0
+
+= IPX - field boundary (max 32-bit network round-trips)
+p = IPX(dst_net=0xFFFFFFFF, src_net=0xFFFFFFFF)
+assert IPX(raw(p)).dst_net == 0xFFFFFFFF
+assert IPX(raw(p)).src_net == 0xFFFFFFFF

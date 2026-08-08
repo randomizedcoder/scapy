@@ -1,0 +1,63 @@
+% UDP-Lite (RFC 3828) regression tests
+
++ UDP-Lite
+
+= UDPLite - import
+from scapy.contrib.udplite import *
+from scapy.layers.inet import IP, UDP
+from scapy.layers.inet6 import IPv6
+
+= UDPLite - dissect from pcap fixture
+pkts = rdpcap(scapy_path("/test/pcaps/udplite.pcap"))
+p = pkts[0]
+assert UDPLite in p                       # bound on IP proto 136 -> our layer reached
+assert p[IP].proto == 136
+ul = p[UDPLite]
+assert ul.sport == 0 and ul.dport == 0
+assert ul.cov == 8                          # checksum coverage = header only
+assert ul.chksum == 0
+
+= UDPLite - dissect/rebuild is byte-identical
+assert raw(p) == p.original
+
+= UDPLite - pcap out == pcap in (bit-for-bit)
+tmp = get_temp_file(autoext=".pcap")
+wrpcap(tmp, p)
+q = rdpcap(tmp)[0]
+assert raw(q) == raw(p)
+
+= UDPLite - build over IPv4 computes coverage and checksum
+b = IP(src="10.0.0.1", dst="10.0.0.2")/UDPLite(sport=1234, dport=80)/b"hello"
+rd = IP(raw(b))[UDPLite]
+assert rd.cov == 0                          # default coverage 0 == whole datagram
+assert rd.chksum != 0                       # checksum was computed
+assert rd.sport == 1234 and rd.dport == 80
+assert raw(rd.payload) == b"hello"
+
+= UDPLite - build over IPv6 computes checksum
+b6 = IPv6(src="2001:db8::1", dst="2001:db8::2")/UDPLite(sport=5000, dport=5001)/b"x"
+rd6 = IPv6(raw(b6))[UDPLite]
+assert rd6.chksum != 0
+assert rd6.sport == 5000 and rd6.dport == 5001
+
+= UDPLite - explicit partial coverage is preserved
+b = IP()/UDPLite(sport=1, dport=2, cov=8)/(b"A" * 20)
+rd = IP(raw(b))[UDPLite]
+assert rd.cov == 8                          # header-only coverage kept as set
+assert raw(rd.payload) == b"A" * 20
+
+= UDPLite - binding is specific (plain UDP must not become UDP-Lite)
+q = IP(raw(IP()/UDP()))
+assert UDPLite not in q
+assert UDP in q
+
+= UDPLite - lossless invariant under debug_dissector
+conf.debug_dissector = 1
+raw_in = bytes(rdpcap(scapy_path("/test/pcaps/udplite.pcap"))[0][UDPLite])
+assert raw(UDPLite(raw_in)) == raw_in
+conf.debug_dissector = 0
+
+= UDPLite - field boundary (max port round-trips)
+p = UDPLite(sport=0xFFFF, dport=0xFFFF)
+assert UDPLite(raw(p)).sport == 0xFFFF
+assert UDPLite(raw(p)).dport == 0xFFFF

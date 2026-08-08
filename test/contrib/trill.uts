@@ -1,0 +1,60 @@
+% TRILL (RFC 6325) regression tests
+
++ TRILL
+
+= TRILL - import
+from scapy.contrib.trill import *
+from scapy.layers.l2 import Ether
+from scapy.layers.inet import IP
+
+= TRILL - dissect from pcap fixture
+pkts = rdpcap(scapy_path("/test/pcaps/trill.pcap"))
+p = pkts[0]
+assert TRILL in p                           # bound on EtherType 0x22F3
+assert p[Ether].type == 0x22F3
+t = p[TRILL]
+assert t.version == 0 and t.reserved == 0 and t.multi_dst == 0
+assert t.op_len == 0
+assert t.hop_count == 63
+assert t.egress_nick == 1 and t.ingress_nick == 2
+assert t.options == b""
+
+= TRILL - dissect/rebuild is byte-identical
+assert raw(p) == p.original
+
+= TRILL - pcap out == pcap in (bit-for-bit)
+tmp = get_temp_file(autoext=".pcap")
+wrpcap(tmp, p)
+q = rdpcap(tmp)[0]
+assert raw(q) == raw(p)
+
+= TRILL - encapsulated inner Ethernet frame is dissected
+inner = Ether(src="00:11:22:33:44:55", dst="66:77:88:99:aa:bb")/IP()
+b = Ether(dst="ff:ff:ff:ff:ff:ff")/TRILL(hop_count=5, egress_nick=10, ingress_nick=20)/inner
+r = Ether(raw(b))
+assert TRILL in r
+assert r[TRILL].payload.__class__.__name__ == "Ether"   # inner frame
+assert r[TRILL].payload.src == "00:11:22:33:44:55"
+assert IP in r[TRILL].payload
+assert raw(r) == raw(b)
+
+= TRILL - op_len options shift the inner frame (options preserved, not swallowed)
+b = Ether(dst="ff:ff:ff:ff:ff:ff")/TRILL(op_len=1, options=b"\x01\x02\x03\x04", egress_nick=1, ingress_nick=2)/Ether()/b"x"
+r = Ether(raw(b))
+assert r[TRILL].options == b"\x01\x02\x03\x04"
+assert r[TRILL].payload.__class__.__name__ == "Ether"
+assert raw(r) == raw(b)
+
+= TRILL - binding is specific (an IPv4 frame is not parsed as TRILL)
+q = Ether(raw(Ether(type=0x0800)/IP()))
+assert TRILL not in q
+
+= TRILL - lossless invariant under debug_dissector
+conf.debug_dissector = 1
+raw_in = bytes(rdpcap(scapy_path("/test/pcaps/trill.pcap"))[0][TRILL])
+assert raw(TRILL(raw_in)) == raw_in
+conf.debug_dissector = 0
+
+= TRILL - field boundary (max hop count round-trips)
+p = TRILL(hop_count=63)
+assert TRILL(raw(p)).hop_count == 63
